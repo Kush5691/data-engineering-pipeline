@@ -1,0 +1,70 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: market_data_db
+    environment:
+      POSTGRES_USER: ${DB_USER:-dataeng}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-dataeng_secure_password}
+      POSTGRES_DB: ${DB_NAME:-market_data}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init.sh:/docker-entrypoint-initdb.d/init.sh
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - data_pipeline
+
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    container_name: market_data_api
+    environment:
+      API_HOST: 0.0.0.0
+      API_PORT: 8000
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      - postgres
+    networks:
+      - data_pipeline
+
+  etl:
+    build:
+      context: .
+      dockerfile: etl/Dockerfile
+    container_name: market_data_etl
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-dataeng}
+      DB_PASSWORD: ${DB_PASSWORD:-dataeng_secure_password}
+      DB_NAME: ${DB_NAME:-market_data}
+      API_BASE_URL: http://api:8000
+      ETL_POLL_INTERVAL: 5
+      ETL_BATCH_SIZE: 100
+      ETL_RETRY_ATTEMPTS: 3
+      ETL_TIMEOUT: 10
+    depends_on:
+      - postgres
+      - api
+    networks:
+      - data_pipeline
+
+volumes:
+  postgres_data:
+
+networks:
+  data_pipeline:
+    driver: bridge
